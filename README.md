@@ -81,9 +81,34 @@ git clone https://github.com/replace-this-with-your-github-repository-url.git
 pip install -r requirements.txt
 ```
 
+### Using uv
+
+You can also manage the local development environment with `uv`.
+
+1. Create or reuse a project virtual environment
+```powershell
+uv venv --python 3.10
+```
+
+2. Install project dependencies from `pyproject.toml`
+```powershell
+uv sync
+```
+
+3. If you still maintain `requirements.txt`, install it into the same environment
+```powershell
+uv pip install -r requirements.txt
+```
+
+4. Run checks or scripts inside the environment
+```powershell
+uv run python -c "import nodes; print('custom node import ok')"
+```
+
+If this custom node is used inside an existing ComfyUI installation, install only the extra dependencies into ComfyUI's Python environment instead of running ComfyUI from this folder directly.
+
 If you are using the portable version of ComfyUI, do this:
 ```
 python_embeded\python.exe -m pip install -r ComfyUI\custom_nodes\ComfyUI-Your-CustomNode-Name\requirements.txt
 ```
-
 

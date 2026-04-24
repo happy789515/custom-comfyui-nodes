@@ -1,152 +1,64 @@
-#  Package Modules
-import os
-from typing import Union, BinaryIO, Dict, List, Tuple, Optional
-import time
+from pathlib import Path
+from typing import Tuple
+
+import numpy as np
+from PIL import Image
 
 #  ComfyUI Modules
 import folder_paths
-from comfy.utils import ProgressBar
-
-#  Your Modules
-from .modules.calculator import CalculatorModel
 
 
-#  Basic practice to get paths from ComfyUI
-custom_nodes_script_dir = os.path.dirname(os.path.abspath(__file__))
-custom_nodes_model_dir = os.path.join(folder_paths.models_dir, "my-custom-nodes")
-custom_nodes_output_dir = os.path.join(folder_paths.get_output_directory(), "my-custom-nodes")
-
-
-#  These are example nodes that only contains basic functionalities with some comments.
-#  If you need detailed explanation, please refer to : https://docs.comfy.org/essentials/custom_node_walkthrough
-#  First Node:
-class MyModelLoader:
-    #  Define the input parameters of the node here.
+class SaveImageToRelativePath:
     @classmethod
     def INPUT_TYPES(s):
-        my_models = ["Model A", "Model B", "Model C"]
-
         return {
-            #  If the key is "required", the value must be filled.
             "required": {
-                #  `my_models` is the list, so it will be shown as a dropdown menu in the node. ( So that user can select one of them. )
-                #  You must provide the value in the tuple format. e.g. ("value",) or (3,) or ([1, 2],) etc.
-                "model": (my_models,),
-                "device": (['cuda', 'cpu', 'auto'],),
+                "image": ("IMAGE", ),
+                "relative_path": ("STRING", {"default": "my-custom-nodes"}),
             },
-            #  If the key is "optional", the value is optional.
             "optional": {
-                "compute_type": (['float32', 'float16'],),
+                "filename_prefix": ("STRING", {"default": "image"}),
             }
         }
 
-    #  Define these constants inside the node.
-    #  `RETURN_TYPES` is important, as it limits the parameter types that can be passed to the next node, in `INPUT_TYPES()` above.
-    RETURN_TYPES = ("MY_MODEL",)
-    RETURN_NAMES = ("my_model",)
-    #  `FUNCTION` is the function name that will be called in the node.
-    FUNCTION = "load_model"
-    #  `CATEGORY` is the category name that will be used when user searches the node.
-    CATEGORY = "CustomNodesTemplate"
-
-    #  In the function, use same parameter names as you specified in `INPUT_TYPES()`
-    def load_model(self,
-                   model: str,
-                   device: str,
-                   compute_type: Optional[str] = None,
-                   ) -> Tuple[CalculatorModel]:
-        calculator_model = CalculatorModel()
-        calculator_model.load_model(model, device, compute_type)
-
-        #  You can use `comfy.utils.ProgressBar` to show the progress of the process.
-        #  First, initialize the total amount of the process.
-        total_steps = 5
-        comfy_pbar = ProgressBar(total_steps)
-        #  Then, update the progress.
-        for i in range(1, total_steps):
-            time.sleep(1)
-            comfy_pbar.update(i)  #  Alternatively, you can use `comfy_pbar.update_absolute(value)` to update the progress with absolute value.
-
-        #  Return the model as a tuple.
-        return (calculator_model, )
-
-
-#  Second Node
-class CalculatePlus:
-    @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "model": ("MY_MODEL", ),
-            },
-            #  Specify the parameters with type and default value.
-            "optional": {
-                "a": ("INT", {"default": 5}),
-                "b": ("INT", {"default": 10}),
-            }
-        }
-
-    RETURN_TYPES = ("INT",)
-    RETURN_NAMES = ("plus_value",)
-    FUNCTION = "plus"
-    CATEGORY = "CustomNodesTemplate"
-
-    def plus(self,
-             model: CalculatorModel,
-             a: Optional[int],
-             b: Optional[int],
-             ) -> Tuple[int]:
-        result = model.plus(a, b)
-        return (result, )
-
-
-
-#  Third Node
-class CalculateMinus:
-    @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "model": ("MY_MODEL", ),
-                "a": ("INT", ),
-            },
-            "optional": {
-                "b": ("INT", {"default": 10}),
-            }
-        }
-
-    RETURN_TYPES = ("INT",)
-    RETURN_NAMES = ("minus_value",)
-    FUNCTION = "minus"
-    CATEGORY = "CustomNodesTemplate"
-
-    def minus(self,
-             model: CalculatorModel,
-             a: Optional[int],
-             b: Optional[int],
-             ) -> Tuple[int]:
-        result = model.minus(a, b)
-        return (result, )
-
-
-
-#  Output Node
-class ExampleOutputNode:
-    @classmethod
-    def INPUT_TYPES(s):
-        return {
-            "required": {
-                "value": ("INT", ),
-            },
-        }
-
-    #  If the node is output node, set this to True.
     OUTPUT_NODE = True
-    RETURN_TYPES = ("INT",)
-    RETURN_NAMES = ("int",)
-    FUNCTION = "result"
+    RETURN_TYPES = ("IMAGE", "STRING")
+    RETURN_NAMES = ("image", "saved_directory")
+    FUNCTION = "save_image"
     CATEGORY = "CustomNodesTemplate"
 
-    def result(self,
-               value: int,) -> Tuple[int]:
-        return (value, )
+    def save_image(self,
+                   image,
+                   relative_path: str,
+                   filename_prefix: str = "image") -> Tuple[object, str]:
+        output_root = Path(folder_paths.get_output_directory()).resolve()
+        requested_path = Path(relative_path.strip() or ".")
+
+        if requested_path.is_absolute():
+            raise ValueError("relative_path must be a relative path inside the ComfyUI output directory.")
+
+        target_dir = (output_root / requested_path).resolve()
+
+        #  Block path traversal outside the ComfyUI output directory.
+        if output_root not in target_dir.parents and target_dir != output_root:
+            raise ValueError("relative_path must stay inside the ComfyUI output directory.")
+
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        safe_prefix = self._sanitize_filename(filename_prefix)
+
+        for index, image_tensor in enumerate(image):
+            pil_image = self._tensor_to_pil(image_tensor)
+            file_path = target_dir / f"{safe_prefix}_{index + 1:04d}.png"
+            pil_image.save(file_path, format="PNG")
+
+        return (image, str(target_dir))
+
+    def _tensor_to_pil(self, image_tensor) -> Image.Image:
+        image_array = image_tensor.cpu().numpy()
+        image_array = np.clip(image_array * 255.0, 0, 255).astype(np.uint8)
+        return Image.fromarray(image_array)
+
+    def _sanitize_filename(self, filename: str) -> str:
+        cleaned = "".join(char if char.isalnum() or char in ("-", "_") else "_" for char in filename.strip())
+        return cleaned or "image"
